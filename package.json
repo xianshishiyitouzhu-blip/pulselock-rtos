@@ -1,0 +1,28 @@
+{
+  "name": "pulselock-rtos",
+  "version": "1.0.0",
+  "description": "Deterministic multi-channel IV infusion pump & 2-DOF surgical robot microkernel safety controller for QNX Neutrino 8.0 with C11 safety core, interactive web workbench, and codelab.",
+  "type": "module",
+  "license": "MIT",
+  "scripts": {
+    "start": "node server.mjs",
+    "check": "node -e \"const fs=require('fs'),cp=require('child_process');const walk=d=>fs.readdirSync(d,{withFileTypes:true}).flatMap(e=>e.isDirectory()?(e.name==='.git'||e.name==='node_modules'||e.name==='_site'?[]:walk(d+'/'+e.name)):(/\\.m?js$/.test(e.name)?[d+'/'+e.name]:[]));for(const f of walk('.')){cp.execFileSync(process.execPath,['--check',f],{stdio:'inherit'});}console.log('SYNTAX_OK');\"",
+    "test": "node --test test/core.test.mjs test/server.test.mjs",
+    "demo:sim": "node scripts/demo-sim.mjs"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "keywords": [
+    "qnx",
+    "qnx-8",
+    "rtos",
+    "medical-device",
+    "surgical-robotics",
+    "infusion-pump",
+    "iec-60601",
+    "real-time",
+    "microkernel",
+    "c11"
+  ]
+}

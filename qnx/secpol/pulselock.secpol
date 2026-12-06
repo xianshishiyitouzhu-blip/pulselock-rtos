@@ -1,0 +1,45 @@
+# PulseLock RTOS — QNX Neutrino 8.0 Least-Privilege Security Policy (secpol)
+# Compile with QNX SDP 8.0:
+#   secpolcompile -i qnx/secpol/pulselock.secpol -o qnx/build/secpol.bin
+
+version 1.0
+
+# Separate security types enforcing microkernel privilege isolation
+type pulselock_safety_t;
+type pulselock_sensor_t;
+type pulselock_telemetry_t;
+type pulselock_dev_t;
+
+# Allow safety resource manager to attach ONLY /dev/pulselock and adjust RT priority
+allow_attach pulselock_safety_t /dev/pulselock;
+allow pulselock_safety_t self:ability {
+    priority:1-63
+    channel_create
+    clockperiod
+    slog2
+    nonroot
+};
+
+# Explicitly forbid dynamic code spawning or arbitrary root pathspace changes
+deny pulselock_safety_t self:ability {
+    spawn_setuid
+    root
+    mem_phys
+    io
+};
+
+# Sensor ingestion process may write sensor frames via devctl() only
+allow pulselock_sensor_t pulselock_dev_t:file { read write ioctl };
+allow pulselock_sensor_t self:ability {
+    priority:1-58
+    interrupt
+    nonroot
+};
+
+# Untrusted telemetry / UI exporter is strictly READ-ONLY against /dev/pulselock
+allow pulselock_telemetry_t pulselock_dev_t:file { read };
+deny pulselock_telemetry_t pulselock_dev_t:file { write ioctl };
+allow pulselock_telemetry_t self:ability {
+    priority:1-20
+    nonroot
+};

@@ -1,0 +1,68 @@
+# PulseLock RTOS — QNX Neutrino 8.0 OS Image Buildfile (x86_64 QEMU Target)
+# Build inside QNX SDP 8.0 environment:
+#   source ~/qnx800/qnxsdp-env.sh
+#   mkifs -v qnx/ifs/pulselock_qnx8.build qnx/build/pulselock_x86_64.ifs
+
+[virtual=x86_64,bios +compress] boot = {
+    startup-x86 -D8250
+    # Enable Adaptive Partitioning Scheduler (APS) module inside procnto
+    PATH=/proc/boot:/bin:/usr/bin LD_LIBRARY_PATH=/proc/boot:/lib:/usr/lib \
+        procnto-smp-instr -v -o unmap_init=all
+}
+
+[+script] startup-script = {
+    display_msg "=== PulseLock RTOS — QNX Neutrino 8.0 Medical & Surgical Safety Image ==="
+
+    # Structured system logger (IEC 62304 traceability sink)
+    slogger2 -U 1001:1001
+    waitfor /dev/slog2
+
+    # High-Availability Manager (watchdog restart supervision)
+    ham -v
+    waitfor /proc/ham
+
+    # Create QNX Adaptive Partitioning Scheduler (APS) CPU budgets
+    #   safety_crit : 45% guaranteed CPU (dual-channel voter + alarm arbitrator)
+    #   sensors_rt  : 25% guaranteed CPU (ultrasonic air bubble + pressure ADCs)
+    #   surgical_rt : 20% guaranteed CPU (2-DOF kinematic virtual fixture)
+    #   telemetry   : 10% best-effort budget (shed gracefully under DoS/overload)
+    aps create -b 45 safety_crit
+    aps create -b 25 sensors_rt
+    aps create -b 20 surgical_rt
+    aps create -b 10 telemetry
+    aps show
+
+    # Apply compiled least-privilege security policy (secpolcompile output)
+    # secpolpush /etc/system/config/secpol.bin
+
+    # Launch PulseLock resource manager pinned to safety_crit partition at FIFO prio 63
+    on -X sched_aps=safety_crit -p 63f /proc/boot/pulselock_resmgr &
+    waitfor /dev/pulselock
+
+    display_msg "PulseLock /dev/pulselock active (100 Hz deterministic pulse loop)."
+    ksh -l
+}
+
+[type=link] /bin/sh=/proc/boot/ksh
+[type=link] /dev/console=/dev/ser1
+
+# Core QNX 8.0 runtime libraries
+libc.so
+libm.so
+libslog2.so
+libham.so
+libsecpol.so
+
+[data=c]
+slogger2
+slog2info
+ham
+aps
+on
+pidin
+ksh
+cat
+ls
+
+# PulseLock RTOS compiled binary (produced by make -C qnx ARCH=x86_64)
+[perms=0755] pulselock_resmgr = qnx/build/pulselock_resmgr

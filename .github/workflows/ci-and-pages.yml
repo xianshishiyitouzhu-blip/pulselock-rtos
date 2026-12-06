@@ -1,0 +1,67 @@
+name: CI (C11 ASan + Node) and GitHub Pages
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  c11-kernel:
+    name: C11 Safety Kernel (gcc -Werror + ASan/UBSan)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile and run ISO C11 unit tests with ASan/UBSan
+        run: make -C qnx host-test
+      - name: Compile and run host resource-manager dry-run harness
+        run: make -C qnx host-harness
+
+  node-tests:
+    name: Node.js ESM & Parity Tests (${{ matrix.node-version }})
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        node-version: ["20", "22"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node-version }}
+      - name: Syntax check all JS/MJS files
+        run: npm run check
+      - name: Run automated unit, parity, and HTTP security tests
+        run: npm test
+      - name: Run deterministic CLI fault simulation demo
+        run: npm run demo:sim
+
+  deploy:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [c11-kernel, node-tests]
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Stage static workbench and codelab into _site
+        run: |
+          mkdir -p _site/src
+          cp index.html codelab.html styles.css .nojekyll _site/
+          cp -r src/core src/ui _site/src/
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+      - id: deployment
+        uses: actions/deploy-pages@v4

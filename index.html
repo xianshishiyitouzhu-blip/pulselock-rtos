@@ -1,0 +1,290 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>PulseLock RTOS — QNX 8.0 Medical &amp; Surgical Safety Workbench</title>
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark">PL</div>
+      <div>
+        <h1>PulseLock RTOS <span style="color:#67f3e3;font-weight:500;">v1.0</span></h1>
+        <p>QNX Neutrino 8.0 Dual-Channel Infusion Pump &amp; 2-DOF Surgical Robot Safety Controller</p>
+      </div>
+    </div>
+    <div class="top-badges">
+      <span class="pill teal">QNX 8.0 C11 + ESM Parity</span>
+      <span class="pill cobalt" title="All built-in telemetry fixtures are deterministic simulations">synthetic_benchmark</span>
+      <a class="pill" href="./codelab.html">Interactive Codelab &rarr;</a>
+    </div>
+  </header>
+
+  <div id="alarm-strip" class="alarm-strip ok">
+    <div id="alarm-text">STATE: IDLE | ALARM: NONE | Valve: CLAMPED | Servo: BRAKED</div>
+    <div id="alarm-meta">100 Hz (10 ms tick) | POST IEEE CRC-32 = 0xCBF43926</div>
+  </div>
+
+  <nav class="tabs" role="tablist">
+    <button class="tab-btn active" data-tab="pump" role="tab" aria-selected="true">1. Infusion Pump &amp; DERS</button>
+    <button class="tab-btn" data-tab="arm" role="tab" aria-selected="false">2. Surgical Arm Geofence</button>
+    <button class="tab-btn" data-tab="rta" role="tab" aria-selected="false">3. QNX 8.0 RTA &amp; APS</button>
+    <button class="tab-btn" data-tab="blackbox" role="tab" aria-selected="false">4. Scenarios &amp; Black-Box</button>
+    <button class="tab-btn" data-tab="target" role="tab" aria-selected="false">5. QNX 8.0 Target Build</button>
+  </nav>
+
+  <main class="container">
+    <!-- TAB 1: INFUSION PUMP & DERS -->
+    <section id="tab-pump" class="panel active">
+      <div class="grid-4" id="pump-kpis"></div>
+
+      <div class="grid-asymm">
+        <div class="card">
+          <h2>
+            <span>Real-Time Flow, Pressure &amp; Air-Bubble Oscilloscope</span>
+            <span class="pill" id="pump-tick-pill">t = 0 ms</span>
+          </h2>
+          <svg id="pump-scope-svg" class="svg-frame" viewBox="0 0 760 280" aria-label="Infusion telemetry oscilloscope"></svg>
+
+          <h3>Fault Injection &amp; Dual-Channel Interlock Console</h3>
+          <div class="controls-row">
+            <button class="btn primary" id="btn-start">Start 100 Hz Loop</button>
+            <button class="btn" id="btn-pause">Pause</button>
+            <button class="btn cobalt" id="btn-step">Step +10 ms</button>
+            <button class="btn" id="btn-autoplay">Auto-Run: OFF</button>
+            <button class="btn warn" id="btn-purge">Purge Line (12×)</button>
+            <button class="btn primary" id="btn-ack">Clinician ACK</button>
+            <button class="btn danger" id="btn-estop">E-STOP</button>
+          </div>
+          <div class="controls-row">
+            <button class="btn danger" id="btn-inj-air">Inject 65 µL Air Bubble</button>
+            <button class="btn danger" id="btn-inj-occ">Inject 920 mmHg Occlusion</button>
+            <button class="btn danger" id="btn-inj-voter">Inject +6% Voter Drift</button>
+            <button class="btn warn" id="btn-inj-batt">Low Battery (11%)</button>
+            <button class="btn" id="btn-reset">Reset &amp; Re-Run POST</button>
+          </div>
+
+          <div id="pump-fault-list" class="status-box ok">No active or latched safety faults.</div>
+        </div>
+
+        <div class="card">
+          <h2>
+            <span>DERS Drug Library Guardrails</span>
+            <span class="pill cobalt">High-Alert IV</span>
+          </h2>
+          <div class="field">
+            <label for="drug-select"><span>Clinical Drug Profile</span><strong id="drug-conc">25,000 units / 250 mL</strong></label>
+            <select id="drug-select" style="width:100%;"></select>
+          </div>
+
+          <div class="field">
+            <label for="rate-input"><span>Proposed Basal Rate (mL/h)</span><strong id="rate-proposed-val">12.0 mL/h</strong></label>
+            <input id="rate-slider" type="range" min="0" max="140" step="0.5" value="12">
+            <div class="controls-row" style="margin-top:6px;">
+              <input id="rate-input" type="number" min="0" max="500" step="0.1" value="12.0" style="width:110px;">
+              <button class="btn primary" id="btn-apply-rate">Apply Rate</button>
+              <button class="btn warn" id="btn-override-soft">Override Soft Limit</button>
+              <button class="btn danger" id="btn-test-10x">Test 10× Error</button>
+            </div>
+          </div>
+
+          <div id="ders-bar-wrap"></div>
+          <div id="ders-feedback" class="status-box ok">Rate 12.0 mL/h is within nominal clinical limits.</div>
+
+          <h3>Dual-Channel Command vs Monitor Voter (&le; 2.0%)</h3>
+          <div id="voter-panel" class="status-box"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 2: 2-DOF SURGICAL ARM GEOFENCE -->
+    <section id="tab-arm" class="panel">
+      <div class="grid-4" id="arm-kpis"></div>
+
+      <div class="grid-asymm">
+        <div class="card">
+          <h2>
+            <span>2-DOF Surgical Manipulator &amp; Active-Constraint Geofence</span>
+            <span class="pill teal">L1 = 180 mm | L2 = 140 mm</span>
+          </h2>
+          <svg id="arm-svg" class="svg-frame" viewBox="0 0 680 420" aria-label="Surgical arm 2D workspace"></svg>
+          <p style="margin:8px 0 0;font-size:12px;color:var(--muted);">
+            Dashed amber ring = <strong>18 mm haptic guard band</strong> (virtual-fixture repulsive clamping, 0.35 Nm/mm).
+            Solid crimson circle = <strong>45 mm critical organ keep-out zone</strong> (hard servo brake at clearance &le; 0 mm).
+          </p>
+        </div>
+
+        <div class="card">
+          <h2><span>Joint Angles &amp; Haptic Torque Controls</span></h2>
+
+          <div class="field">
+            <label for="arm-t1"><span>Shoulder Joint &theta;&#8321; (deg)</span><strong id="arm-t1-val">25.0&deg;</strong></label>
+            <input id="arm-t1" type="range" min="-45" max="120" step="1" value="25">
+          </div>
+          <div class="field">
+            <label for="arm-t2"><span>Elbow Joint &theta;&#8322; (deg)</span><strong id="arm-t2-val">-30.0&deg;</strong></label>
+            <input id="arm-t2" type="range" min="-135" max="135" step="1" value="-30">
+          </div>
+          <div class="field">
+            <label for="arm-e1"><span>External Load &tau;&#8321; (Nm)</span><strong id="arm-e1-val">1.5 Nm</strong></label>
+            <input id="arm-e1" type="range" min="0" max="20" step="0.5" value="1.5">
+          </div>
+          <div class="field">
+            <label for="arm-e2"><span>External Load &tau;&#8322; (Nm)</span><strong id="arm-e2-val">0.8 Nm</strong></label>
+            <input id="arm-e2" type="range" min="0" max="20" step="0.5" value="0.8">
+          </div>
+
+          <div class="controls-row">
+            <button class="btn primary" id="btn-arm-safe">Safe Pose</button>
+            <button class="btn warn" id="btn-arm-guard">Guard Band Clamp</button>
+            <button class="btn danger" id="btn-arm-breach">Organ Breach Test</button>
+            <button class="btn cobalt" id="btn-arm-sweep">Sweep Trajectory</button>
+            <button class="btn" id="btn-arm-commit">Send Frame to Voter</button>
+          </div>
+
+          <h3>Joint Torque Envelopes (Limit: 18.0 Nm)</h3>
+          <div id="arm-torque-bars"></div>
+          <div id="arm-status-box" class="status-box ok"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 3: QNX 8.0 RTA & APS SCHEDULER -->
+    <section id="tab-rta" class="panel">
+      <div class="grid-4" id="rta-kpis"></div>
+
+      <div class="card" style="margin-bottom:16px;">
+        <h2>
+          <span>Interactive Joseph&ndash;Pandya Exact Response-Time Analysis (R&#7522; vs D&#7522;)</span>
+          <span class="pill" id="rta-verdict-pill">ALL SAFE</span>
+        </h2>
+        <div class="grid-2" style="align-items:center;margin-bottom:12px;">
+          <div class="field" style="margin:0;">
+            <label for="storm-slider">
+              <span>TelemetryWeb Partition CPU Storm (+ms burst)</span>
+              <strong id="storm-val">0 ms (Nominal)</strong>
+            </label>
+            <input id="storm-slider" type="range" min="0" max="35" step="1" value="0">
+          </div>
+          <div class="controls-row" style="margin:0;justify-content:flex-end;">
+            <button class="btn primary" id="btn-toggle-aps">QNX APS Partitioning: ON</button>
+            <button class="btn danger" id="btn-storm-18">Inject +18 ms Storm</button>
+            <button class="btn" id="btn-storm-0">Nominal (0 ms)</button>
+          </div>
+        </div>
+        <svg id="rta-svg" class="svg-frame" viewBox="0 0 920 220" aria-label="RTA response time chart"></svg>
+        <div class="table-scroll" style="margin-top:12px;">
+          <table id="rta-table"></table>
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <div class="card">
+          <h2><span>QNX 8.0 Microkernel Synchronous IPC Topology</span></h2>
+          <svg id="ipc-svg" class="svg-frame" viewBox="0 0 560 250" aria-label="QNX microkernel IPC diagram"></svg>
+        </div>
+        <div class="card">
+          <h2><span>APS CPU Partitions &amp; IPC Channels</span></h2>
+          <div class="table-scroll">
+            <table id="ipc-table"></table>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 4: SCENARIOS & BLACK-BOX -->
+    <section id="tab-blackbox" class="panel">
+      <div class="card" style="margin-bottom:16px;">
+        <h2>
+          <span>Deterministic Fault-Injection Verification Scenarios</span>
+          <span class="pill cobalt">synthetic_benchmark</span>
+        </h2>
+        <div class="grid-4" id="scenario-grid" style="margin-bottom:10px;"></div>
+        <div id="scenario-banner" class="status-box ok"></div>
+      </div>
+
+      <div class="card">
+        <h2>
+          <span>Chained IEEE 802.3 CRC-32 Black-Box Flight Recorder (30-Byte LE Parity)</span>
+          <span class="pill ok" id="bb-status-pill">CHAIN VALID</span>
+        </h2>
+        <div class="controls-row" style="margin-top:0;margin-bottom:10px;">
+          <button class="btn cobalt" id="btn-bb-live">Inspect Live Controller Log</button>
+          <button class="btn danger" id="btn-bb-tamper">Tamper Record #3 (Test Detection)</button>
+          <button class="btn primary" id="btn-bb-restore">Verify / Restore Clean Trace</button>
+          <button class="btn" id="btn-export-md">Export Markdown (.md)</button>
+          <button class="btn" id="btn-export-csv">Export Safe CSV (.csv)</button>
+          <button class="btn" id="btn-export-json">Export JSON (.json)</button>
+        </div>
+        <div id="bb-verify-box" class="status-box ok" style="margin-bottom:10px;"></div>
+        <div class="table-scroll">
+          <table id="bb-table"></table>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 5: QNX 8.0 TARGET BUILD -->
+    <section id="tab-target" class="panel">
+      <div class="grid-2" style="margin-bottom:16px;">
+        <div class="card">
+          <h2><span>QNX 8.0 Build &amp; Verification Commands</span></h2>
+          <p style="margin:0 0 8px;color:var(--muted);font-size:12.5px;">
+            The identical portable ISO C11 safety kernel (<code>qnx/common/pulselock_core.{h,c}</code>) compiles
+            under Linux CI with <code>gcc -std=c11 -Wall -Wextra -Werror -pedantic -fsanitize=address,undefined</code>
+            and cross-compiles for QNX Neutrino 8.0 via <code>qcc</code> after installing the free non-commercial QNX SDP 8.0.
+          </p>
+          <pre class="codebox"># 1. Host ISO C11 safety kernel tests (ASan + UBSan)
+make -C qnx host-test
+make -C qnx host-harness
+
+# 2. QNX SDP 8.0 cross-compilation (x86_64 QEMU or aarch64le Pi 4)
+source ~/qnx800/qnxsdp-env.sh
+make -C qnx qnx-build ARCH=x86_64
+make -C qnx qnx-ifs   ARCH=x86_64
+
+# 3. Compile least-privilege QNX security policy
+secpolcompile -i qnx/secpol/pulselock.secpol -o qnx/build/secpol.bin
+
+# 4. Boot &amp; query live resource manager inside QNX 8.0 target
+cat /dev/pulselock
+slog2info -b pulselock_resmgr
+aps show</pre>
+          <div class="status-box warn">
+            <strong>Truthful Target Status:</strong> Portable C11 unit tests &amp; host harness run automatically in GitHub Actions CI.
+            Full <code>qcc</code> / <code>mkifs</code> binary builds require a licensed local QNX SDP 8.0 installation (not bundled in this public MIT repo).
+          </div>
+        </div>
+
+        <div class="card">
+          <h2><span><code>/dev/pulselock</code> POSIX <code>devctl()</code> API</span></h2>
+          <div class="table-scroll">
+            <table id="devctl-table"></table>
+          </div>
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <div class="card">
+          <h2><span><code>qnx/ifs/pulselock_qnx8.build</code> (mkifs)</span></h2>
+          <pre class="codebox" id="preview-buildfile"></pre>
+        </div>
+        <div class="card">
+          <h2><span><code>qnx/secpol/pulselock.secpol</code> (Least-Privilege)</span></h2>
+          <pre class="codebox" id="preview-secpol"></pre>
+        </div>
+      </div>
+    </section>
+
+    <div class="footer-note">
+      <strong>Safety &amp; Provenance Notice:</strong> PulseLock RTOS is an open-source engineering reference architecture
+      inspired by IEC 62304, IEC 60601-1-8, and IEC 60601-2-24 for real-time QNX Neutrino 8.0 education and prototyping.
+      All telemetry feeds shown in this browser workbench are deterministic <code>synthetic_benchmark</code> simulations.
+      <strong>Not cleared, certified, or approved for live clinical, medical, or surgical use on patients.</strong>
+    </div>
+  </main>
+
+  <script type="module" src="./src/ui/app.mjs"></script>
+</body>
+</html>

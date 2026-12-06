@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Codelab — Building a Dual-Channel Safety Resource Manager on QNX 8.0</title>
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark">CL</div>
+      <div>
+        <h1>QNX 8.0 Codelab: <span style="color:#67f3e3;font-weight:500;">PulseLock RTOS</span></h1>
+        <p>5-Step Hands-On Tutorial &mdash; Dual-Channel Medical &amp; Surgical Safety Controller</p>
+      </div>
+    </div>
+    <div class="top-badges">
+      <span class="pill teal">~20 min tutorial</span>
+      <span class="pill cobalt">C11 + QNX SDP 8.0</span>
+      <a class="pill" href="./index.html">&larr; Back to Live Workbench</a>
+    </div>
+  </header>
+
+  <main class="container" style="max-width:980px;">
+    <div class="card" style="margin-bottom:18px;">
+      <h2><span>What You Will Build &amp; Verify</span><span class="pill ok">MIT Open Source</span></h2>
+      <p style="margin:0;color:var(--muted);">
+        In medical infusion pumps and surgical robots, a buggy telemetry daemon or decimal-point dose entry
+        cannot be allowed to starve or bypass the real-time actuation loop. In this codelab you walk through
+        how <strong>QNX Neutrino 8.0</strong> isolates safety logic using a microkernel <strong>Resource Manager</strong>,
+        <strong>100 Hz kernel pulse timers</strong>, <strong>Adaptive Partitioning (APS)</strong>,
+        <strong><code>procmgr_ability()</code> privilege dropping</strong>, and a <strong>tamper-evident IEEE CRC-32 black-box recorder</strong>.
+      </p>
+    </div>
+
+    <article class="step-card">
+      <h2>Step 1 &mdash; Separate Portable Safety Math from OS Glue (ISO C11)</h2>
+      <p>
+        Keep safety state machines, drug-library limits, and forward kinematics inside pure, zero-malloc ISO C11
+        (<code>qnx/common/pulselock_core.{h,c}</code>). That lets you run strict compiler diagnostics plus
+        AddressSanitizer &amp; UndefinedBehaviorSanitizer in CI before touching target hardware:
+      </p>
+      <pre class="codebox">make -C qnx host-test
+# Compiles with: -std=c11 -Wall -Wextra -Werror -pedantic -fsanitize=address,undefined
+# Expected output: PULSELOCK_C11_TESTS_PASS: 7/7</pre>
+      <p style="font-size:12.5px;color:var(--muted);margin-bottom:0;">
+        Key design invariant: <code>pl_init()</code> starts inside <code>PL_STATE_BOOT_SELF_TEST</code> with
+        <code>valve_clamped = true</code> and <code>servo_braked = true</code>. Calling <code>pl_start()</code> before
+        the IEEE CRC-32 power-on self-test (<code>"123456789" -&gt; 0xCBF43926</code>) returns <code>false</code>.
+      </p>
+    </article>
+
+    <article class="step-card">
+      <h2>Step 2 &mdash; Attach <code>/dev/pulselock</code> with Synchronous <code>devctl()</code> IPC</h2>
+      <p>
+        Instead of shared mutable memory or root sockets, QNX exposes custom hardware and control services as
+        standard filesystem nodes via <code>resmgr_attach()</code> (<code>qnx/resmgr/pulselock_resmgr.c</code>):
+      </p>
+      <pre class="codebox">iofunc_func_init(_RESMGR_CONNECT_NFUNCS, &amp;g_connect_funcs, _RESMGR_IO_NFUNCS, &amp;g_io_funcs);
+g_io_funcs.read   = io_read_status;      /* Read-only JSON snapshot for telemetry */
+g_io_funcs.devctl = io_devctl_handler;   /* Typed DCMD_PL_* safety commands */
+iofunc_attr_init(&amp;g_attr, S_IFCHR | 0660, NULL, NULL);
+resmgr_attach(dpp, &amp;rattr, "/dev/pulselock", _FTYPE_ANY, 0,
+              &amp;g_connect_funcs, &amp;g_io_funcs, &amp;g_attr);</pre>
+      <p style="font-size:12.5px;color:var(--muted);margin-bottom:0;">
+        Synchronous <code>MsgSend</code>/<code>MsgReceive</code>/<code>MsgReply</code> enables automatic
+        <strong>priority inheritance</strong> across client calls so low-priority readers cannot invert priority indefinitely.
+      </p>
+    </article>
+
+    <article class="step-card">
+      <h2>Step 3 &mdash; Drive the 100 Hz Loop via Non-Blocking <code>SIGEV_PULSE</code> Timers</h2>
+      <p>
+        Avoid <code>sleep()</code> loops that drift under load. Bind a periodic <code>CLOCK_MONOTONIC</code> POSIX timer
+        to a side-channel pulse queued at real-time priority <code>63</code>:
+      </p>
+      <pre class="codebox">int chid = pulse_attach(dpp, MSG_FLAG_ALLOC_PULSE, 0, pulse_tick_cb, NULL);
+int coid = message_connect(dpp, MSG_FLAG_SIDE_CHANNEL);
+SIGEV_PULSE_INIT(&amp;ev, coid, 63, chid, 0);
+timer_create(CLOCK_MONOTONIC, &amp;ev, &amp;tid);
+its.it_value.tv_nsec = 10L * 1000000L; /* 10 ms = 100 Hz */
+its.it_interval = its.it_value;
+timer_settime(tid, 0, &amp;its, NULL);</pre>
+    </article>
+
+    <article class="step-card">
+      <h2>Step 4 &mdash; Drop Capabilities &amp; Partition CPU with APS + <code>secpol</code></h2>
+      <p>
+        Immediately after attaching <code>/dev/pulselock</code>, call <code>procmgr_ability()</code> to deny
+        pathspace modification and process spawning. In your <code>mkifs</code> boot script
+        (<code>qnx/ifs/pulselock_qnx8.build</code>), isolate the untrusted telemetry exporter into a 10%
+        <strong>Adaptive Partitioning Scheduler (APS)</strong> budget:
+      </p>
+      <pre class="codebox">aps create -b 45 safety_crit
+aps create -b 25 sensors_rt
+aps create -b 20 surgical_rt
+aps create -b 10 telemetry
+on -X sched_aps=safety_crit -p 63f /proc/boot/pulselock_resmgr &amp;</pre>
+      <p style="font-size:12.5px;color:var(--muted);margin-bottom:0;">
+        Try this interactively on <a href="./index.html">Tab 3 (QNX 8.0 RTA &amp; APS)</a>: inject a <code>+18 ms</code>
+        burst onto <code>TelemetryWeb</code> and toggle APS OFF vs ON to compare exact Joseph&ndash;Pandya response times.
+      </p>
+    </article>
+
+    <article class="step-card">
+      <h2>Step 5 &mdash; Cross-Compile with QNX SDP 8.0 &amp; Verify Tamper-Evident Black-Box</h2>
+      <p>
+        Build a bootable x86_64 QEMU image (or switch <code>ARCH=aarch64le</code> for Raspberry Pi 4) and verify
+        the live chained IEEE CRC-32 black-box digest matches the browser workbench:
+      </p>
+      <pre class="codebox">source ~/qnx800/qnxsdp-env.sh
+make -C qnx qnx-build ARCH=x86_64
+make -C qnx qnx-ifs   ARCH=x86_64
+# Inside booted QNX 8.0 target:
+cat /dev/pulselock
+slog2info -b pulselock_resmgr</pre>
+      <div class="controls-row">
+        <a class="btn primary" style="padding:8px 14px;border-radius:7px;background:#0f766e;border:1px solid #14b8a6;color:#ecfeff;font-weight:600;" href="./index.html">Open Interactive Workbench &rarr;</a>
+        <button class="btn cobalt" id="btn-self-check">Run Browser CRC-32 Parity Check</button>
+      </div>
+      <div id="codelab-check-out" class="status-box" style="display:none;"></div>
+    </article>
+
+    <div class="footer-note">
+      <strong>Interactive Check:</strong> Clicking <em>Run Browser CRC-32 Parity Check</em> imports the actual ESM module
+      <code>./src/core/blackbox.mjs</code> and validates IEEE 802.3 vector <code>"123456789" === 0xCBF43926</code> right inside your browser.
+    </div>
+  </main>
+
+  <script type="module">
+    import { crc32Ascii, formatHex32 } from './src/core/blackbox.mjs';
+    import { computeRta, DEFAULT_QNX_TASKS } from './src/core/rta-scheduler.mjs';
+
+    const btn = document.getElementById('btn-self-check');
+    const out = document.getElementById('codelab-check-out');
+    btn.addEventListener('click', () => {
+      const vec = crc32Ascii('123456789');
+      const rta = computeRta(DEFAULT_QNX_TASKS, { apsEnabled: true, stormExtraMs: 18 });
+      const ok = vec === 0xcbf43926 && rta.allSafetyCriticalPass;
+      out.style.display = 'block';
+      out.className = 'status-box ' + (ok ? 'ok' : 'high');
+      out.textContent = ok
+        ? `PASS: crc32("123456789") = ${formatHex32(vec)} | Under +18 ms telemetry storm w/ APS: SafetyVoter R = ${rta.rows[0].responseMs} ms (<= 10 ms), SurgicalArmLoop R = ${rta.rows[2].responseMs} ms (<= 10 ms).`
+        : 'FAIL: parity mismatch detected.';
+    });
+  </script>
+</body>
+</html>

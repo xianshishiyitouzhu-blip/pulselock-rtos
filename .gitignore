@@ -1,0 +1,11 @@
+node_modules/
+_site/
+build/
+qnx/build/
+*.o
+*.exe
+*.out
+*.ifs
+.DS_Store
+Thumbs.db
+*.log
